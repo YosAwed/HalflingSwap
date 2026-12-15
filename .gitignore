@@ -1,0 +1,6 @@
+.DS_Store
+app/*.app/
+app/HalflingSwap
+dist/
+__pycache__/
+*.pyc
