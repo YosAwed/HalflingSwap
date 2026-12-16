@@ -9,7 +9,7 @@ Human68k の起動ディスク（XDF）を、[Halfling68k](https://github.com/yu
 
 - セクタ 0 を Halfling のブートセクタ（`sys/boot.bin`）に差し替え
 - `HUMAN.SYS` と `COMMAND.X` を削除
-- `HALFLING.SYS`（`sys/halfling.bin`、Halfling 0.1 リリースの公式バイナリ）を
+- `HALFLING.SYS`（`sys/halfling.bin`、Halfling 0.2 リリースの公式バイナリ）を
   先頭クラスタから連続配置で追加
   （Halfling のブートセクタは「連続配置前提でファイル長分読む」方式のため）
 - それ以外のファイル・ディレクトリは、名前（Human68k の 18.3 拡張名含む）・
@@ -17,6 +17,20 @@ Human68k の起動ディスク（XDF）を、[Halfling68k](https://github.com/yu
 - イメージは Halfling 純正 `mkxdf.py` と同じ FAT12 レイアウト
   （予約 1 セクタ、FAT 2 本 × 2 セクタ、ルート 192 エントリ、1024 バイト/セクタ）
   で再構築する
+
+## CONFIG.SYS の警告
+
+変換元の `CONFIG.SYS` に、Halfling68k では動作しない項目があれば、変換後に
+警告として列挙する（Mac アプリではログ欄、コマンドライン版では標準出力）。
+変換そのものは変わらず、CONFIG.SYS もファイルとしてそのまま残る。
+
+- `DEVICE=` は行ごとにドライバ名付きで警告する（読み込まれない）
+- `EXCONFIG=` / `PROGRAM=` は「実行されません」、`ENVSET=` / `SHELL=` は
+  専用の文面、その他の項目（FILES / BUFFERS / TITLE / KEY / USKCG / BELL 等）は
+  「無視されます」と警告する
+- 行の照合は Human68k 自身のパーサに合わせている：キーワードは行頭から
+  （インデントした行は Human でも無視されるので警告しない）、大文字小文字は
+  不問、`=` が必須
 
 ## 制限・注意
 
@@ -68,5 +82,5 @@ Mac アプリの Swift 実装は、この Python 版とバイト単位で同じ�
 
 ## 同梱物とライセンス
 
-- `sys/boot.bin`, `sys/halfling.bin`: Halfling68k 0.1 リリースの公式バイナリ
+- `sys/boot.bin`, `sys/halfling.bin`: Halfling68k 0.2 リリースの公式バイナリ
   （MIT ライセンス、FatFs R0.15 を含む。`sys/LICENSE` 参照）

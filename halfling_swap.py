@@ -269,6 +269,75 @@ def fat_stamp(mtime):
     return bytes(stamp)
 
 
+# ------------------------------------------------------- CONFIG.SYS scan
+
+CONFIG_NAME = b"CONFIG  SYS"
+
+# Human68k CONFIG.SYS directives that Halfling68k does not act on.
+# Value: warning template; {v} is the value text after '='.
+CONFIG_WARNINGS = {
+    "device": "DEVICE={v} は読み込まれません（デバイスドライバは組み込まれません）",
+    "exconfig": "EXCONFIG={v} のプログラムは実行されません",
+    "program": "PROGRAM={v} は実行されません",
+    "envset": "ENVSET={v} は無視されます（環境変数は設定されません）",
+    "shell": "SHELL={v} は無視されます（Halfling は内蔵シェルを使います）",
+    "title": "TITLE={v} は無視されます（ファイルは読み込まれません）",
+    "key": "KEY={v} は無視されます（ファイルは読み込まれません）",
+    "uskcg": "USKCG={v} は無視されます（ファイルは読み込まれません）",
+    "bell": "BELL={v} は無視されます（ファイルは読み込まれません）",
+    "files": "FILES={v} は無視されます",
+    "buffers": "BUFFERS={v} は無視されます",
+    "lastdrive": "LASTDRIVE={v} は無視されます",
+    "process": "PROCESS={v} は無視されます",
+    "share": "SHARE={v} は無視されます",
+    "common": "COMMON={v} は無視されます",
+    "break": "BREAK={v} は無視されます",
+    "verify": "VERIFY={v} は無視されます",
+    "newfat": "NEWFAT={v} は無視されます",
+    "fflush": "FFLUSH={v} は無視されます",
+    "dirsch": "DIRSCH={v} は無視されます",
+    "ctty": "CTTY={v} は無視されます",
+    "romdb": "ROMDB={v} は無視されます",
+    "scsidev": "SCSIDEV={v} は無視されます",
+    "off": "OFF={v} は無視されます",
+}
+
+
+def scan_config(nodes):
+    """Warn about CONFIG.SYS directives Halfling68k will not act on.
+
+    Line matching mirrors Human68k's own parser: tabs become spaces,
+    the keyword must start at the beginning of the line (leading
+    whitespace means Human itself ignores the line), matching is
+    case-insensitive, and '=' is required after optional spaces.
+    Returns a list of warning strings in file order.
+    """
+    data = None
+    for node in nodes:
+        if node.children is None and node.name11 == CONFIG_NAME:
+            data = node.data or b""
+            break
+    if data is None:
+        return []
+    text = data.decode("cp932", "replace")
+    warnings = []
+    # Human's line reader treats both LF and Ctrl-Z as line terminators.
+    for raw in text.replace("\x1a", "\n").split("\n"):
+        line = raw.replace("\t", " ").rstrip("\r")
+        low = line.lower()
+        for kw, tmpl in CONFIG_WARNINGS.items():
+            if not low.startswith(kw):
+                continue
+            rest = line[len(kw):]
+            stripped = rest.lstrip(" ")
+            if not stripped.startswith("="):
+                continue
+            value = stripped[1:].strip()
+            warnings.append(tmpl.format(v=value))
+            break
+    return warnings
+
+
 # ---------------------------------------------------------------- convert
 
 def convert(src_bytes, boot, shell, shell_mtime):
@@ -296,7 +365,7 @@ def convert(src_bytes, boot, shell, shell_mtime):
     if len(b.root) > ROOT_ENTRIES:
         raise ValueError("too many files in the root directory")
     out = b.finish()
-    return out, dropped, len(kept)
+    return out, dropped, len(kept), scan_config(nodes)
 
 
 def main():
@@ -317,8 +386,9 @@ def main():
     out_path = args.output or args.input.with_name(
         args.input.stem + "_halfling.xdf")
     try:
-        out, dropped, kept = convert(args.input.read_bytes(), boot, shell,
-                                      shell_path.stat().st_mtime)
+        out, dropped, kept, warnings = convert(
+            args.input.read_bytes(), boot, shell,
+            shell_path.stat().st_mtime)
     except ValueError as e:
         print(f"error: {args.input}: {e}", file=sys.stderr)
         return 1
@@ -326,6 +396,10 @@ def main():
     names = ", ".join(n.decode("cp932").strip() for n in dropped)
     print(f"{out_path}: wrote {len(out)} bytes "
           f"(dropped: {names}; kept {kept} root entries)")
+    if warnings:
+        print("警告: CONFIG.SYS の次の項目は Halfling68k では動作しません:")
+        for w in warnings:
+            print(f"  - {w}")
 
 
 if __name__ == "__main__":

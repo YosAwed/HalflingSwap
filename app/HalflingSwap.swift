@@ -314,6 +314,71 @@ final class Builder {
     }
 }
 
+// MARK: - CONFIG.SYS scan
+
+let CONFIG_NAME: [UInt8] = Array("CONFIG  SYS".utf8)
+
+// Human68k CONFIG.SYS directives that Halfling68k does not act on.
+// {v} is replaced by the value text after '='.
+let CONFIG_WARNINGS: [(String, String)] = [
+    ("device", "DEVICE={v} は読み込まれません（デバイスドライバは組み込まれません）"),
+    ("exconfig", "EXCONFIG={v} のプログラムは実行されません"),
+    ("program", "PROGRAM={v} は実行されません"),
+    ("envset", "ENVSET={v} は無視されます（環境変数は設定されません）"),
+    ("shell", "SHELL={v} は無視されます（Halfling は内蔵シェルを使います）"),
+    ("title", "TITLE={v} は無視されます（ファイルは読み込まれません）"),
+    ("key", "KEY={v} は無視されます（ファイルは読み込まれません）"),
+    ("uskcg", "USKCG={v} は無視されます（ファイルは読み込まれません）"),
+    ("bell", "BELL={v} は無視されます（ファイルは読み込まれません）"),
+    ("files", "FILES={v} は無視されます"),
+    ("buffers", "BUFFERS={v} は無視されます"),
+    ("lastdrive", "LASTDRIVE={v} は無視されます"),
+    ("process", "PROCESS={v} は無視されます"),
+    ("share", "SHARE={v} は無視されます"),
+    ("common", "COMMON={v} は無視されます"),
+    ("break", "BREAK={v} は無視されます"),
+    ("verify", "VERIFY={v} は無視されます"),
+    ("newfat", "NEWFAT={v} は無視されます"),
+    ("fflush", "FFLUSH={v} は無視されます"),
+    ("dirsch", "DIRSCH={v} は無視されます"),
+    ("ctty", "CTTY={v} は無視されます"),
+    ("romdb", "ROMDB={v} は無視されます"),
+    ("scsidev", "SCSIDEV={v} は無視されます"),
+    ("off", "OFF={v} は無視されます"),
+]
+
+// Line matching mirrors Human68k's own parser: tabs become spaces,
+// the keyword must start at the beginning of the line (leading
+// whitespace means Human itself ignores the line), matching is
+// case-insensitive, and '=' is required after optional spaces.
+// Returns warning strings in file order.
+func scanConfig(_ nodes: [Node]) -> [String] {
+    guard let node = nodes.first(where: { $0.children == nil && $0.name11 == CONFIG_NAME }),
+          let data = node.data, !data.isEmpty else {
+        return []
+    }
+    let text = String(bytes: data, encoding: .shiftJIS)
+        ?? String(decoding: data, as: UTF8.self)
+    var warnings: [String] = []
+    // Human's line reader treats both LF and Ctrl-Z as line terminators.
+    for raw in text.replacingOccurrences(of: "\u{1a}", with: "\n")
+            .components(separatedBy: "\n") {
+        var line = raw.replacingOccurrences(of: "\t", with: " ")
+        if line.hasSuffix("\r") { line = String(line.dropLast()) }
+        let low = line.lowercased()
+        for (kw, tmpl) in CONFIG_WARNINGS {
+            guard low.hasPrefix(kw) else { continue }
+            let rest = line.dropFirst(kw.count).drop(while: { $0 == " " })
+            guard rest.first == "=" else { continue }
+            let value = String(rest.dropFirst())
+                .trimmingCharacters(in: .whitespaces)
+            warnings.append(tmpl.replacingOccurrences(of: "{v}", with: value))
+            break
+        }
+    }
+    return warnings
+}
+
 // MARK: - Conversion
 
 func fatStamp(_ date: Date) -> [UInt8] {
@@ -336,6 +401,7 @@ struct ConvertResult {
     let image: [UInt8]
     let dropped: [String]
     let keptCount: Int
+    let warnings: [String]
 }
 
 func displayName(_ name11: [UInt8]) -> String {
@@ -380,7 +446,7 @@ func convert(src: [UInt8], boot: [UInt8], shell: [UInt8],
         throw SwapError.message("ルートディレクトリのファイル数が上限を超えています")
     }
     return ConvertResult(image: b.finish(), dropped: dropped,
-                         keptCount: kept.count)
+                         keptCount: kept.count, warnings: scanConfig(nodes))
 }
 
 // MARK: - App
@@ -436,6 +502,12 @@ func convertFile(_ url: URL) {
         try Data(r.image).write(to: outURL)
         log("✓ \(name) → \(outURL.lastPathComponent)"
             + "（削除: \(r.dropped.joined(separator: ", "))、残り \(r.keptCount) 件）")
+        if !r.warnings.isEmpty {
+            log("⚠ \(name): CONFIG.SYS の次の項目は Halfling68k では動作しません")
+            for w in r.warnings {
+                log("  - \(w)")
+            }
+        }
     } catch let e as SwapError {
         log("✗ \(name): \(e.description)")
     } catch {
@@ -539,7 +611,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.contentView = content
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        log("Halfling68k 0.1（boot.bin / halfling.bin）を内蔵しています。標準2HDのXDFのみ対応。")
+        log("Halfling68k 0.2（boot.bin / halfling.bin）を内蔵しています。標準2HDのXDFのみ対応。")
     }
 
     @objc func openPanel() {
